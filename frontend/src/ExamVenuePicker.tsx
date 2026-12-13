@@ -37,7 +37,7 @@ export function ExamVenuePicker({ label, venues, region, onRegion, selection, on
       {regions.map(value => <option key={value}>{value}</option>)}
     </select>
     {!region ? <>
-      <p className="exam-source">{origin ? '좌표가 확인된 시험장 중 직선거리로 최대 5곳을 골랐습니다. 비교 결과는 대중교통 소요 시간순입니다.' : '출발지를 선택하면 가까운 시험장을 표시합니다.'}</p>
+      <p className="exam-source">{origin ? '좌표가 확인된 시험장 중 직선거리로 최대 5곳을 골랐습니다. 기본 추천 기준은 대중교통 최단 시간입니다.' : '출발지를 선택하면 가까운 시험장을 표시합니다.'}</p>
       <ul className="exam-venues">{nearest.map(place => <li key={place.id}><strong>{place.name}</strong><span>{place.zone ? detail(place) : place.region+' 관할 · '+place.address}</span></li>)}</ul>
     </> : <>
       <h3 className="field-label">{region} 시험장 {regional.length}곳 <small>선택 {selection.length} / 5</small></h3>

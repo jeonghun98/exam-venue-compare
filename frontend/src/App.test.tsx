@@ -2,7 +2,8 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
-import { ranked, type Result } from './transit'
+import type { Result } from './transit'
+import { rankDestinations } from './routeRanking'
 
 const hongdae: Result = {
   destinationId: 'hongdae', status: 'OK', provider: 'MOCK', durationSeconds: 1220,
@@ -42,7 +43,7 @@ it('submits the selected places once, sorts raw seconds and keeps the selected r
   await user.click(within(cards()[0]).getByRole('button'))
   const detail = () => screen.getByRole('region',{name:'홍대입구역 상세 경로'})
   expect(detail()).toHaveTextContent('서울역 → 홍대입구역')
-  await user.click(screen.getByRole('button',{name:'환승 적은 순'}))
+  await user.click(screen.getByRole('button',{name:'최소 환승'}))
   expect(cards()[0]).toHaveTextContent('여의도역')
   expect(detail()).toHaveTextContent('샘플 지하철')
   await user.click(within(cards()[0]).getByRole('button'))
@@ -88,7 +89,8 @@ it('keeps input order on exact ties and puts missing metrics last at their tie-b
   const noWalk = {...hongdae, walkSeconds: null}
   const tie = {...hongdae, destinationId: 'tie'}
   for (const sort of ['duration','transfers'] as const)
-    expect(ranked([missing,noWalk,tie,hongdae],sort)).toEqual([tie,hongdae,noWalk,missing])
+    expect(rankDestinations([missing,noWalk,tie,hongdae], 'ALL', sort).ordered.map(item => item.routes[0]))
+      .toEqual([tie,hongdae,noWalk,missing].map(route => ({...route, routeIndex: 0})))
 })
 
 it('labels Kakao results and displays missing details without inventing time or stop names', async () => {
@@ -140,7 +142,7 @@ it('keeps map marker, card and failure selection in sync through sorting', async
   const marker = await screen.findByRole('button',{name:'홍대입구역 위치'})
   await user.click(marker)
   expect(screen.getByRole('region',{name:'홍대입구역 상세 경로'})).toBeVisible()
-  await user.click(screen.getByRole('button',{name:'환승 적은 순'}))
+  await user.click(screen.getByRole('button',{name:'최소 환승'}))
   expect(marker).toHaveAttribute('aria-pressed','true')
   expect(marker.querySelector('text')).toHaveTextContent('2')
   expect(screen.getByRole('button',{name:'2 · 홍대입구역'})).toBeVisible()
@@ -253,9 +255,9 @@ it('ranks the fastest matching routes, including access walks, without refetchin
   expect(card).toHaveTextContent('샘플 지하철')
   expect(screen.getByText('조건에 맞는 경로 없음')).toBeVisible()
   expect(screen.getByText('응답 시간 초과')).toBeVisible()
-  await user.click(screen.getByRole('button', {name:'버스+지하철'}))
+  await user.click(screen.getByRole('button', {name:'전체'}))
   expect(screen.getAllByRole('article')[0]).toBe(card)
-  expect(card).toHaveTextContent('샘플 지하철 · 샘플 버스')
+  expect(card).toHaveTextContent('샘플 지하철 → 샘플 버스')
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
@@ -269,7 +271,7 @@ it('requires a transit leg for a single-mode filter and allows restoring all res
   await user.click(await screen.findByRole('button', {name:'버스'}))
   expect(screen.queryByRole('article')).toBeNull()
   expect(screen.getAllByText('조건에 맞는 경로 없음')).toHaveLength(2)
-  await user.click(screen.getByRole('button', {name:'버스+지하철'}))
+  await user.click(screen.getByRole('button', {name:'전체'}))
   expect(screen.getAllByRole('article')).toHaveLength(2)
 })
 
@@ -371,4 +373,176 @@ it('invalidates queued focus when switching menus after a successful comparison'
   for (const frame of focusFrames) frame(0)
   expect(menu).toHaveFocus()
   expect(menu).toHaveAttribute('aria-current','page')
+})
+
+const directBus = {
+  durationSeconds: 2100, transferCount: 0, walkSeconds: 240,
+  legs: [{ ...yeouido.legs[0], lineName: '직통 300번', to: '직통 하차장' }],
+}
+const multi: Result = {
+  ...hongdae, durationSeconds: 1800, transferCount: 2, walkSeconds: 300,
+  alternatives: [directBus, {
+    ...directBus, durationSeconds: 2400, transferCount: 1, walkSeconds: 0,
+    legs: [{ ...yeouido.legs[0], lineName: '마을 5번', to: '공원 입구' }],
+  }],
+}
+const other: Result = {...yeouido, durationSeconds: 1920, transferCount: 1, walkSeconds: 60}
+const routeOptions = () => within(screen.getByRole('group', {name:'경로 선택'}))
+const hongdaeDetails = () => screen.getByRole('region', {name:'홍대입구역 상세 경로'})
+
+async function compareManualRoutes() {
+  const user = userEvent.setup()
+  const fetcher = vi.fn((_url, init) => {
+    const { destinations } = JSON.parse(init.body)
+    return Promise.resolve(respond([multi, other, failure(destinations[2].id, 'NO_ROUTE')]))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<App/>)
+  await openManual(user)
+  const submit = screen.getByRole('button', {name:'경로 비교하기'})
+  await user.click(submit)
+  const card = await screen.findByRole('button', {name:/홍대입구역.*경로 3개/})
+  const marker = screen.getByRole('button', {name:'홍대입구역 위치'})
+  return { user, fetcher, submit, card, marker }
+}
+
+it('opens every route by keyboard, remembers manual details across markers and keeps the recommendation and rank', async () => {
+  const { user, card, marker, fetcher } = await compareManualRoutes()
+  expect(card).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', {name:'경로 선택'})).toBeNull()
+  card.focus()
+  await user.keyboard('{Enter}')
+  expect(card).toHaveAttribute('aria-expanded', 'true')
+  expect(routeOptions().getAllByRole('button')).toHaveLength(3)
+  expect(routeOptions().getByRole('button', {pressed:true})).toHaveTextContent('최단 시간')
+  const direct = routeOptions().getByRole('button', {name:/직통 300번/})
+  expect(direct).toHaveTextContent('최소 환승')
+  expect(hongdaeDetails()).toHaveTextContent('샘플 지하철')
+  direct.focus()
+  await user.keyboard(' ')
+  expect(direct).toHaveAttribute('aria-pressed', 'true')
+  expect(direct).toHaveTextContent('선택됨')
+  expect(hongdaeDetails()).toHaveTextContent('직통 하차장')
+  expect(card).toHaveTextContent('30분')
+  expect(card).toHaveTextContent('샘플 지하철')
+  expect(screen.getAllByRole('article')[0]).toContainElement(card)
+  expect(marker.querySelector('text')).toHaveTextContent('1')
+  expect(decodeURIComponent(within(hongdaeDetails()).getByRole('link').getAttribute('href')!))
+    .toBe('https://map.kakao.com/link/by/traffic/서울역,37.5559,126.9723/홍대입구역,37.5572,126.9237')
+  await user.click(screen.getByRole('button', {name:/여의도역.*경로 1개/}))
+  expect(card).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', {name:'경로 선택'})).toBeNull()
+  expect(screen.getByRole('region', {name:'여의도역 상세 경로'})).toHaveTextContent('샘플 버스')
+  await user.click(marker)
+  expect(routeOptions().getByRole('button', {pressed:true})).toHaveTextContent('직통 300번')
+  expect(hongdaeDetails()).toHaveTextContent('직통 하차장')
+  await user.click(card)
+  expect(screen.queryByRole('group', {name:'경로 선택'})).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('recommends within destinations before ordering cards, recomputes filtered badges and resets manual choices', async () => {
+  const { user, card, marker, fetcher } = await compareManualRoutes()
+  await user.click(card)
+  await user.click(routeOptions().getByRole('button', {name:/마을 5번/}))
+  await user.click(screen.getByRole('button', {name:'최소 환승'}))
+  expect(card).toHaveTextContent('35분')
+  expect(screen.getAllByRole('article')[0]).toContainElement(card)
+  expect(hongdaeDetails()).toHaveTextContent('직통 하차장')
+  expect(routeOptions().getAllByRole('button')[0]).toHaveAttribute('aria-pressed', 'true')
+  await user.click(screen.getByRole('button', {name:'최소 도보'}))
+  expect(card).toHaveTextContent('도보 0분')
+  expect(hongdaeDetails()).toHaveTextContent('공원 입구')
+  await user.click(routeOptions().getByRole('button', {name:/직통 300번/}))
+  await user.click(screen.getByRole('button', {name:'버스'}))
+  expect(card).toHaveTextContent('경로 2개')
+  expect(routeOptions().getAllByRole('button')).toHaveLength(2)
+  const direct = routeOptions().getByRole('button', {name:/직통 300번/})
+  expect(direct).toHaveTextContent('최단 시간')
+  expect(direct).toHaveTextContent('최소 환승')
+  expect(hongdaeDetails()).toHaveTextContent('공원 입구')
+  await user.click(screen.getByRole('button', {name:'최단 시간'}))
+  expect(screen.getAllByRole('article')[1]).toContainElement(card)
+  expect(marker.querySelector('text')).toHaveTextContent('2')
+  expect(card).toHaveTextContent('35분')
+  expect(hongdaeDetails()).toHaveTextContent('직통 하차장')
+  await user.click(screen.getByRole('button', {name:'지하철'}))
+  expect(card).toHaveTextContent('경로 1개')
+  expect(screen.queryByRole('group', {name:'경로 선택'})).toBeNull()
+  expect(hongdaeDetails()).toHaveTextContent('샘플 지하철')
+  expect(screen.getByText('조건에 맞는 경로 없음')).toBeVisible()
+  expect(screen.getByText('경로 없음')).toBeVisible()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('shows shared badges for tied values, skips missing metrics and selects tied routes independently', async () => {
+  const user = userEvent.setup()
+  const tied = {...multi, transferCount: null, walkSeconds: 0}
+  const alternative = {...tied, legs: directBus.legs, alternatives: []}
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond([{...tied, alternatives:[alternative]}, other])))
+  render(<App/>)
+  await openManual(user)
+  await user.click(screen.getByRole('button', {name:'경로 비교하기'}))
+  await user.click(await screen.findByRole('button', {name:'홍대입구역 위치'}))
+  expect(routeOptions().getAllByText('최단 시간')).toHaveLength(2)
+  expect(routeOptions().getAllByText('최소 도보')).toHaveLength(2)
+  expect(routeOptions().queryByText('최소 환승')).toBeNull()
+  await user.click(routeOptions().getAllByRole('button')[1])
+  expect(hongdaeDetails()).toHaveTextContent('직통 하차장')
+})
+
+it('clears selected alternatives on a fresh response and on origin or destination edits', async () => {
+  const { user, card, submit, fetcher } = await compareManualRoutes()
+  await user.click(card)
+  await user.click(routeOptions().getByRole('button', {name:/직통 300번/}))
+  await user.click(submit)
+  await user.click(await screen.findByRole('button', {name:'홍대입구역 위치'}))
+  expect(hongdaeDetails()).toHaveTextContent('샘플 지하철')
+  for (const field of ['출발지', '목적지 3']) {
+    await user.click(routeOptions().getByRole('button', {name:/직통 300번/}))
+    await user.selectOptions(screen.getByLabelText(field + ' 목록에서 선택'), field === '출발지' ? 'yongsan' : 'sindorim')
+    expect(screen.queryByRole('region', {name:'비교 결과'})).toBeNull()
+    await user.click(submit)
+    await user.click(await screen.findByRole('button', {name:'홍대입구역 위치'}))
+    expect(hongdaeDetails()).toHaveTextContent('샘플 지하철')
+  }
+  expect(fetcher).toHaveBeenCalledTimes(4)
+})
+
+it('keeps all failed destinations available on the map without suggesting a route', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond([
+    failure('hongdae','UPSTREAM_TIMEOUT'), failure('yeouido','RATE_LIMITED'), failure('gangnam','UPSTREAM_ERROR'),
+  ])))
+  render(<App/>)
+  await openManual(user)
+  await user.click(screen.getByRole('button', {name:'경로 비교하기'}))
+  expect(await screen.findByText('비교 가능한 경로가 없습니다')).toBeVisible()
+  expect(screen.queryByRole('article')).toBeNull()
+  expect(screen.getByText('조회 한도 초과')).toBeVisible()
+  expect(screen.getByText('경로 제공자 오류')).toBeVisible()
+  await user.click(screen.getByRole('button', {name:'홍대입구역 위치'}))
+  expect(screen.getByRole('button', {name:'홍대입구역'})).toHaveAttribute('aria-pressed', 'true')
+})
+
+it.each(['chamber', 'engineer', 'history'])('shares the multiple-route controls with %s exam comparisons', async exam => {
+  const user = userEvent.setup()
+  const fetcher = vi.fn((_url, init) => {
+    const { destinations } = JSON.parse(init.body)
+    return Promise.resolve(respond(destinations.map(({id}: {id:string}) => ({ ...multi, destinationId:id }))))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<App/>)
+  await user.selectOptions(screen.getByLabelText('출발지 목록에서 선택'), 'seoul')
+  await user.selectOptions(screen.getByLabelText('시험 종류'), exam)
+  await user.click(screen.getByRole('button', {name:'시험장 경로 비교하기'}))
+  const first = (await screen.findAllByRole('article'))[0]
+  await user.click(within(first).getByRole('button'))
+  await user.click(routeOptions().getByRole('button', {name:/직통 300번/}))
+  expect(within(first).getByRole('region')).toHaveTextContent('직통 하차장')
+  await user.click(screen.getByRole('button', {name:'최소 도보'}))
+  expect(within(first).getByRole('region')).toHaveTextContent('공원 입구')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  await user.selectOptions(screen.getByLabelText('시험 종류'), exam === 'history' ? 'chamber' : 'history')
+  expect(screen.queryByRole('region', {name:'비교 결과'})).toBeNull()
 })

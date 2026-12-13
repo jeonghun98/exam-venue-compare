@@ -38,7 +38,7 @@ export function ChamberVenues({grade, onGrade, origin, nearest, directory, onDir
     </select>
     <h3 className="field-label">가까운 필기 시험장 {nearest.length}곳</h3>
     <p className="exam-source">{!origin ? '출발지를 선택하세요.' : nearest.length
-      ? '좌표가 확인된 전국 시험장에서 직선거리로 최대 5곳을 골랐습니다. 비교 결과는 대중교통 소요 시간이 짧은 순서로 표시합니다.'
+      ? '좌표가 확인된 전국 시험장에서 직선거리로 최대 5곳을 골랐습니다. 기본 추천 기준은 대중교통 최단 시간입니다.'
       : '비교할 수 있는 시험장 좌표가 없습니다.'}</p>
     <ul className="exam-venues">{nearest.map(place =>
       <li key={place.id}><strong>{place.name}</strong><span>{place.address}</span></li>)}</ul>
