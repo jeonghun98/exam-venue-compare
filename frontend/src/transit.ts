@@ -34,20 +34,7 @@ export interface Result extends RouteSummary {
   provider: string
   alternatives?: RouteSummary[]
 }
-export type Sort = 'duration' | 'transfers'
-export function ranked(results: Result[], sort: Sort) {
-  const keys = sort === 'duration'
-    ? ['durationSeconds', 'transferCount', 'walkSeconds'] as const
-    : ['transferCount', 'durationSeconds', 'walkSeconds'] as const
-  return results.filter(r => r.status === 'OK').sort((a, b) => {
-    for (const key of keys) {
-      const left = a[key] ?? Infinity
-      const right = b[key] ?? Infinity
-      if (left !== right) return left - right
-    }
-    return 0
-  })
-}
+export type Sort = 'duration' | 'transfers' | 'walking'
 export const minutes = (s: number | null) => s === null ? '정보 없음' : Math.ceil(s / 60) + '분'
 export async function compare(origin: Place, destinations: Place[]): Promise<Result[]> {
   const location = ({id, name, lng, lat}: Place) => ({id, name, lng, lat})

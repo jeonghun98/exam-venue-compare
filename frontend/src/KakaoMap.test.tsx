@@ -63,7 +63,7 @@ it('shares the SDK across views, fits selected coordinates and synchronizes over
   expect(screen.getByRole('button',{name:'2 · 홍대입구역'})).toBeVisible()
   await user.click(marker)
   expect(screen.getByRole('region',{name:'홍대입구역 상세 경로'})).toBeVisible()
-  await user.click(screen.getByRole('button',{name:'환승 적은 순'}))
+  await user.click(screen.getByRole('button',{name:'최소 환승'}))
   expect(marker).toHaveAttribute('aria-pressed','true')
   expect(marker).toHaveTextContent(/^1$/)
   expect(hongdaeRank()).toHaveTextContent(/^1$/)
