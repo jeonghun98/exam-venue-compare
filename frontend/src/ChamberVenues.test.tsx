@@ -53,6 +53,8 @@ it('browses all four official lists and posts only the selected grade’s writte
   expect(request.destinations.map((p:{id:string}) => p.id)).toEqual(['chamber-0','chamber-1','chamber-2','chamber-3','chamber-4'])
   expect(request.destinations[0]).toEqual({id:'chamber-0',name:'필기실 0',lat:37.55,lng:126.97})
   await screen.findByRole('heading',{name:'컴퓨터활용능력 1급 필기 시험장 비교 결과'})
+  expect(screen.getByText(/남은 시험장이 1곳/)).toBeVisible()
+  expect(screen.queryByRole('button',{name:/더 비교하기/})).toBeNull()
   await user.selectOptions(screen.getByLabelText('컴퓨터활용능력 급수'),'2')
   expect(screen.queryByRole('region',{name:'비교 결과'})).toBeNull()
   expect(directory.getByText('실기 전용')).toBeVisible()
@@ -69,4 +71,19 @@ it('browses all four official lists and posts only the selected grade’s writte
   await user.click(screen.getByText('지역별 상시검정 시험장 목록'))
   expect(screen.getByLabelText('시험장 지역')).toHaveValue('제주도')
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+it('preserves the catalog order for distance ties and ranks each requested prefix', async () => {
+  const {writtenCandidates} = await import('./nearestPlaces')
+  const origin = {id:'origin',name:'원점',lat:0,lng:0}
+  const venue = (id:string,lng:number,written=[1]) => ({id,name:id,address:id,lat:0,lng,written})
+  const venues = [venue('wrong-grade',0.25,[2]),venue('origin',0.5),venue('same-origin',0),
+    venue('west',-1),venue('east',1),venue('same-building',-1),
+    ...Array.from({length:21},(_,i)=>venue('other-'+i,2+i))]
+  const all = writtenCandidates(origin,1,venues,Infinity)
+  expect(all.map(row=>row.id)).toEqual(['west','east',...Array.from({length:21},(_,i)=>'other-'+i)])
+  for (const limit of [5,10,15,20]) {
+    expect(writtenCandidates(origin,1,venues,limit)).toEqual(all.slice(0,limit))
+  }
+  expect(writtenCandidates(origin,1,venues)).toEqual(all.slice(0,5))
+  expect(writtenCandidates(origin,2,venues).map(row=>row.id)).toEqual(['wrong-grade'])
 })

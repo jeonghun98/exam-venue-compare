@@ -2,13 +2,22 @@ import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { FlaskConical, Info, LoaderCircle, MapPin, Plus, Search, TrainFront, Waypoints } from 'lucide-react'
 import { colors } from './destinationMarkers'
 import { Network } from './Network'
-import { Results } from './Results'
+import { Results, type ExpansionState } from './Results'
 import { historyVenues, historyVenueSource, nearestHistoryVenues } from './historyVenues'
 import { EngineerVenues, nearestVenues } from './EngineerVenues'
 import { ExamVenuePicker, type VenueSelection } from './ExamVenuePicker'
 import { PlacePicker } from './PlacePicker'
 import { ChamberVenues, initialDirectory, nearestWrittenVenues } from './ChamberVenues'
 import { compare, places, type Place, type Result } from './transit'
+
+const batchSize = 5
+const maxCandidates = batchSize * 2
+
+interface Comparison {
+  destinations: Place[]
+  results: Result[]
+  expansion: ExpansionState
+}
 
 export default function App() {
   const [origin, setOrigin] = useState<Place | null>(null)
@@ -22,35 +31,42 @@ export default function App() {
   const engineerExam = mode === 'engineer'
   const chamberExam = mode === 'chamber'
   const [grade, setGrade] = useState(1)
-  const writtenPlaces = useMemo(() => chamberExam ? nearestWrittenVenues(origin, grade) : [], [chamberExam, origin, grade])
+  const writtenPlaces = useMemo(() => chamberExam ? nearestWrittenVenues(origin, grade, maxCandidates) : [], [chamberExam, origin, grade])
   const [region, setRegion] = useState('')
   const nearest = useMemo(() => {
     if (region) return []
-    if (historyExam) return nearestHistoryVenues(origin)
-    return engineerExam ? nearestVenues(origin) : []
+    if (historyExam) return nearestHistoryVenues(origin, maxCandidates)
+    return engineerExam ? nearestVenues(origin, maxCandidates) : []
   }, [historyExam, engineerExam, region, origin])
   const [venueSelection, setVenueSelection] = useState<VenueSelection[]>([])
   const examPlaces = useMemo(() => venueSelection.flatMap(row => row.place ? [{...row.place, name: row.venue.name}] : []), [venueSelection])
   const manualPlaces = useMemo(() => destinations.map(row => row.place).filter((p): p is Place => p !== null), [destinations])
-  const chosen = chamberExam ? writtenPlaces : (historyExam || engineerExam) ? (region ? examPlaces : nearest) : manualPlaces
+  const automatic = menu === 'exam' && !region
+  const candidates = chamberExam ? writtenPlaces : nearest
+  const initial = useMemo(() => candidates.slice(0, batchSize), [candidates])
+  const chosen = automatic ? initial : menu === 'exam' ? examPlaces : manualPlaces
+  // A failed route still occupies its original position in the distance order.
+  const additional = candidates.slice(batchSize)
   const expectedCount = mode === 'manual' ? destinations.length
     : (historyExam || engineerExam) && region ? venueSelection.length : chosen.length
   const catalog = new Map((origin ? [origin, ...chosen] : chosen).map(p => [p.id,p]))
-  const [results, setResults] = useState<Result[] | null>(null)
+  const [comparison, setComparison] = useState<Comparison | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const provider = results?.[0]?.provider
+  const provider = comparison?.results[0]?.provider
   const modeLabel = provider === 'KAKAO' ? '카카오맵' : provider === 'MOCK' ? '샘플 모드' : '장소 선택'
   const notice = provider === 'KAKAO' ? '카카오맵 경로 · 조회 시점의 예상 소요 시간입니다'
     : provider === 'MOCK' ? '샘플 경로 · 실제 교통정보가 아닙니다' : '장소명이나 주소를 입력한 뒤 검색 결과에서 장소를 선택하세요.'
   const output = useRef<HTMLDivElement>(null)
   const generation = useRef(0)
   const pending = useRef(false)
+  const expansionRequested = useRef(false)
   const reset = () => {
     generation.current++
     pending.current = false
+    expansionRequested.current = false
     setLoading(false)
-    setResults(null)
+    setComparison(null)
     setError('')
   }
   function switchMenu(next: typeof menu) {
@@ -59,7 +75,7 @@ export default function App() {
     setMenu(next)
   }
   const edit = (next: typeof destinations) => { reset(); setDestinations(next) }
-  const examPicker = {origin, nearest, region, selection: venueSelection,
+  const examPicker = {origin, nearest:nearest.slice(0, batchSize), region, selection: venueSelection,
     onRegion: (value: string) => {reset(); setRegion(value); setVenueSelection([])},
     onChange: (rows: VenueSelection[]) => {reset(); setVenueSelection(rows)}}
   async function submit(e: FormEvent) {
@@ -91,7 +107,7 @@ export default function App() {
     try {
       const response = await compare(from, to)
       if (request !== generation.current) return
-      setResults(response)
+      setComparison({destinations:to, results:response, expansion:'ready'})
       requestAnimationFrame(() => {
         if (request === generation.current) output.current?.focus()
       })
@@ -103,6 +119,27 @@ export default function App() {
         pending.current = false
         setLoading(false)
       }
+    }
+  }
+  async function expand() {
+    if (!automatic || !comparison || !origin || expansionRequested.current || additional.length < 2) return
+    expansionRequested.current = true
+    const request = generation.current
+    setComparison({...comparison, expansion:'loading'})
+    try {
+      const response = await compare(origin, additional)
+      if (request !== generation.current) return
+      const byId = new Map(response.map(row => [row.destinationId, row]))
+      if (response.length !== additional.length || additional.some(place => !byId.has(place.id))) {
+        throw new Error('Incomplete comparison')
+      }
+      // Preserve distance order as the final tie-breaker, even for shuffled responses.
+      const destinations = [...comparison.destinations, ...additional]
+      for (const row of comparison.results) byId.set(row.destinationId, row)
+      const results = destinations.flatMap(place => byId.get(place.id) ?? [])
+      setComparison({destinations, results, expansion:'complete'})
+    } catch {
+      if (request === generation.current) setComparison({...comparison, expansion:'failed'})
     }
   }
   return <>
@@ -139,7 +176,7 @@ export default function App() {
             <ExamVenuePicker {...examPicker} venues={historyVenues} label="시험장 지역"/>
           </>}
           {engineerExam && <EngineerVenues {...examPicker}/>}
-          {chamberExam && <ChamberVenues directory={directory} onDirectory={setDirectory} grade={grade} onGrade={value => {reset(); setGrade(value)}} nearest={writtenPlaces} origin={origin}/>}
+          {chamberExam && <ChamberVenues directory={directory} onDirectory={setDirectory} grade={grade} onGrade={value => {reset(); setGrade(value)}} nearest={initial} origin={origin}/>}
           {menu === 'manual' && <div>
             <div className="field-label">후보 목적지 <small>{destinations.length} / 5</small></div>
             <div className="fields">{destinations.map(({key, place},i) => <PlacePicker key={key} label={'목적지 '+(i+1)} value={place} blocked={[...catalog.values()].filter(p => p !== place)} color={colors[i]}
@@ -154,7 +191,10 @@ export default function App() {
     </form>
     <div className="output" ref={output} tabIndex={-1}>
       {loading ? <section role="status" className="panel waiting"><LoaderCircle className="spin" size={32}/><h2>경로 비교 중</h2><p>목적지별 대중교통 경로를 조회하고 있습니다.</p></section>
-        : results && origin ? <Results title={chamberExam ? `컴퓨터활용능력 ${grade}급 필기 시험장 비교 결과` : historyExam ? '한국사능력검정시험 시험장 비교 결과' : engineerExam ? '기사시험필기 시험장 비교 결과' : '비교 결과'} results={results} origin={origin.id} destinations={chosen.map(p => p.id)} catalog={catalog}/> : origin ? <Network origin={origin} destinations={chosen}/> : <section className="panel waiting"><MapPin size={28}/><h2>출발지를 선택해 주세요</h2></section>}
+        : comparison && origin ? <Results title={chamberExam ? `컴퓨터활용능력 ${grade}급 필기 시험장 비교 결과` : historyExam ? '한국사능력검정시험 시험장 비교 결과' : engineerExam ? '기사시험필기 시험장 비교 결과' : '비교 결과'}
+          results={comparison.results} origin={origin} destinations={comparison.destinations}
+          expansion={automatic ? {state:comparison.expansion, count:additional.length, onExpand:expand} : undefined}/>
+        : origin ? <Network origin={origin} destinations={chosen}/> : <section className="panel waiting"><MapPin size={28}/><h2>출발지를 선택해 주세요</h2></section>}
     </div></div>
     <p className="notice"><Info size={15}/> {notice}</p>
     </main>

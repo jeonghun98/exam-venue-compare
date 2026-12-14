@@ -45,6 +45,7 @@ it('compares only confirmed locations using the exam venue labels, and clears th
     expect.objectContaining({name:'시범학교',lat:37.51,lng:127.02}),
     {id:'place-42',name:'시범대학',lat:37.57,lng:126.98},
   ])
+  expect(screen.queryByRole('button',{name:/더 비교하기/})).toBeNull()
   await user.selectOptions(screen.getByLabelText('관할기관'),'부산')
   expect(screen.queryByLabelText(/시범학교/)).toBeNull()
   expect(screen.getByLabelText('부산 시험장')).not.toBeChecked()

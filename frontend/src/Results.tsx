@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Check, ChevronDown, ListFilter, Route, TriangleAlert } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, ListFilter, LoaderCircle, Plus, Route, TriangleAlert } from 'lucide-react'
 import { minutes, type Place, type Result, type Sort } from './transit'
 import { destinationMarker } from './destinationMarkers'
 import { Network } from './Network'
@@ -9,14 +9,40 @@ import { Details, RouteAlternatives, RouteMetrics } from './RouteAlternatives'
 const filters = [['ALL', '전체'], ['SUBWAY', '지하철'], ['BUS', '버스']] as const
 const criteria = [['duration', '최단 시간'], ['transfers', '최소 환승'], ['walking', '최소 도보']] as const
 
-export function Results({ title, results, destinations, origin, catalog }: { title: string; catalog: Map<string, Place>; results: Result[]; destinations: string[]; origin: string }) {
+export type ExpansionState = 'ready' | 'loading' | 'failed' | 'complete'
+interface Expansion { state: ExpansionState; count: number; onExpand: () => void }
+
+function MoreVenues({state, count, onExpand, compared}: Expansion & {compared:number}) {
+  if (state === 'failed') return <p role="alert">시험장을 추가로 조회하지 못했습니다. 기존 결과는 그대로입니다. 처음부터 다시 비교하려면 ‘시험장 경로 비교하기’를 눌러 주세요.</p>
+  if (state === 'complete') return <p role="status">시험장 {compared}곳을 조회했습니다. 새로 비교하면 가까운 5곳부터 다시 조회합니다.</p>
+  if (count === 1) return <p>남은 시험장이 1곳입니다. 추가 비교에는 최소 2곳이 필요합니다.</p>
+  return <>
+    <p>직선거리 {compared+1}~{compared+count}위 시험장 중 더 빠른 경로가 있을 수 있습니다.</p>
+    <button type="button" className="submit" disabled={state === 'loading'} onClick={onExpand}>
+      {state === 'loading' ? <><LoaderCircle size={17} className="spin"/> 시험장 추가 조회 중…</>
+        : <><Plus size={17}/> 시험장 {count}곳 더 비교하기</>}
+    </button>
+  </>
+}
+
+export function Results({ title, results, destinations, origin, expansion }: {
+  title: string; results: Result[]; destinations: Place[]; origin: Place; expansion?: Expansion
+}) {
   const [sort, setSort] = useState<Sort>('duration')
   const [selected, setSelected] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('ALL')
-  const mapPlaces = useMemo(() => destinations.map(id => catalog.get(id)!), [destinations, catalog])
+  const catalog = new Map(destinations.map(place => [place.id, place]))
   const [selections, setSelections] = useState<Map<string, number>>(() => new Map())
   const { ordered, excluded } = useMemo(() => rankDestinations(results, filter, sort), [results, filter, sort])
   const ranks = new Map(ordered.map(({id}, index) => [id, index + 1]))
+  const summary = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    // Bring the new ranking into view unless the user moved to another control.
+    if (expansion?.state === 'complete' && document.activeElement === document.body) {
+      summary.current?.focus({preventScroll:true})
+      summary.current?.scrollIntoView?.({block:'start'})
+    }
+  }, [expansion?.state])
 
   function changeCriteria(nextFilter: Filter, nextSort: Sort) {
     if (nextFilter === filter && nextSort === sort) return
@@ -27,9 +53,12 @@ export function Results({ title, results, destinations, origin, catalog }: { tit
   return <section className="results panel" aria-label="비교 결과">
     <div className="results-title"><div><span className="eyebrow"><Route size={15}/> 대중교통</span><h2>{title}</h2></div>
       <span className="result-count">{ordered.length} / {results.length}곳 비교 가능</span></div>
-    <Network origin={catalog.get(origin)!} destinations={mapPlaces} ranks={ranks}
+    <Network origin={origin} destinations={destinations} ranks={ranks}
       selected={selected} onSelect={setSelected}/>
-    <p className="summary">{catalog.get(origin)?.name} 출발</p>
+    <p className="summary" ref={summary} tabIndex={-1}>{origin.name} 출발
+      {expansion && <> · 직선거리로 가까운 시험장 {destinations.length}곳 조회</>}
+      {expansion?.state === 'complete' && <span>처음 조회한 시험장과 추가한 시험장의 경로 조회 시각이 다릅니다.</span>}
+    </p>
     <div className="sort mode-filter" role="group" aria-label="교통수단">
       {filters.map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value}
         onClick={() => changeCriteria(value, sort)}>{label}</button>)}
@@ -43,7 +72,7 @@ export function Results({ title, results, destinations, origin, catalog }: { tit
       </div>
       <div className="cards">{ordered.map(({id, routes}) => {
         const place = catalog.get(id)!
-        const marker = destinationMarker(id, destinations.indexOf(id), ranks)
+        const marker = destinationMarker(id, destinations.indexOf(place), ranks)
         const open = selected === id
         const recommended = routes[0]
         const chosen = routes.find(route => route.routeIndex === selections.get(id)) ?? recommended
@@ -64,7 +93,7 @@ export function Results({ title, results, destinations, origin, catalog }: { tit
           {open && <>
             {routes.length > 1 && <RouteAlternatives key={filter + sort} routes={routes} selectedIndex={chosen.routeIndex}
               onSelect={index => setSelections(previous => new Map(previous).set(id, index))}/>}
-            <Details origin={catalog.get(origin)!} route={chosen} place={place}/>
+            <Details origin={origin} route={chosen} place={place}/>
           </>}
         </article>
       })}</div>
@@ -72,5 +101,8 @@ export function Results({ title, results, destinations, origin, catalog }: { tit
     {excluded.length > 0 && <section className="failures"><h3><TriangleAlert size={16}/>{ordered.length ? '비교에서 제외된 목적지' : '비교 가능한 경로가 없습니다'}</h3>
       {excluded.map(r => <div key={r.id} className={selected === r.id ? 'selected-failure' : undefined}><button type="button" aria-pressed={selected === r.id} onClick={() => setSelected(r.id)}><strong>{catalog.get(r.id)?.name}</strong></button><span>{r.reason}</span></div>)}
     </section>}
+    {expansion && expansion.count > 0 && <footer className="expand-venues">
+      <MoreVenues {...expansion} compared={destinations.length}/>
+    </footer>}
   </section>
 }

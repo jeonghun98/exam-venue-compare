@@ -44,7 +44,7 @@ class ProviderStudyTest {
             var timeout = Duration.ofSeconds(3);
             var config = new KakaoTransitConfiguration();
             WebClient web = config.kakaoWebClient(URI.create(base), "synthetic", timeout);
-            var kakao = config.kakaoClient(web, json, new KakaoBudget(1, 10, System::nanoTime), timeout);
+            var kakao = config.kakaoClient(web, json, new KakaoBudget(1, 10, System::nanoTime), java.util.Optional.empty(), timeout);
             var seoul = new SeoulStudyClient(URI.create(base+"/api/rest/pathinfo/getPathInfoByBusNSub"), "synthetic+", timeout);
             var from = new Place("a","A",126.9,37.48);
             var to = new Place("b","B",127.03,37.54);
