@@ -23,9 +23,11 @@ final class KakaoTransitRouteClient implements TransitRouteClient, PlaceSearch {
     private final Duration timeout;
 
     private final KakaoBudget budget;
+    private final ExperimentMeter experiment;
 
-    KakaoTransitRouteClient(WebClient web, ObjectMapper json, Duration timeout, KakaoBudget budget) {
+    KakaoTransitRouteClient(WebClient web, ObjectMapper json, Duration timeout, KakaoBudget budget, ExperimentMeter experiment) {
         this.budget = budget;
+        this.experiment = experiment;
         this.web = web;
         this.json = json;
         this.timeout = timeout;
@@ -77,14 +79,15 @@ final class KakaoTransitRouteClient implements TransitRouteClient, PlaceSearch {
         return found;
     }
 
-    private record Payload(Status status, JsonNode body) {
-        static Payload failed(Status status) { return new Payload(status, null); }
+    private record Payload(Status status, JsonNode body, boolean authFailure) {
+        static Payload failed(Status status) { return new Payload(status, null, false); }
     }
 
     private Payload fetch(String path, Map<String, ?> params) {
-        if (!budget.acquire()) return Payload.failed(Status.RATE_LIMITED);
+        boolean acquired = experiment == null ? budget.acquire() : experiment.acquire(budget);
+        if (!acquired) return Payload.failed(Status.RATE_LIMITED);
         try {
-            return web.get().uri(uri -> {
+            Payload payload = web.get().uri(uri -> {
                         uri.path(path);
                         params.keySet().forEach(key -> uri.queryParam(key, "{" + key + "}"));
                         return uri.build(params);
@@ -94,6 +97,8 @@ final class KakaoTransitRouteClient implements TransitRouteClient, PlaceSearch {
                     .timeout(timeout)
                     .onErrorResume(Exception.class, error -> Mono.just(Payload.failed(transportStatus(error))))
                     .block();
+            if (experiment != null) experiment.received(payload.status, payload.authFailure);
+            return payload;
         } finally {
             budget.release();
         }
@@ -101,7 +106,7 @@ final class KakaoTransitRouteClient implements TransitRouteClient, PlaceSearch {
 
     private Mono<Payload> readResponse(ClientResponse response) {
         return switch (response.statusCode().value()) {
-            case 200 -> body(response).map(node -> new Payload(Status.OK, node));
+            case 200 -> body(response).map(node -> new Payload(Status.OK, node, false));
             case 400 -> body(response).map(node -> Payload.failed(kakaoError(node)));
             case 408, 504 -> headerFailure(response, Status.UPSTREAM_TIMEOUT);
             case 429 -> headerFailure(response, Status.RATE_LIMITED);
@@ -115,7 +120,8 @@ final class KakaoTransitRouteClient implements TransitRouteClient, PlaceSearch {
         response.bodyToFlux(DataBuffer.class).subscribe(new BaseSubscriber<>() {
             @Override protected void hookOnSubscribe(Subscription subscription) { cancel(); }
         });
-        return Mono.just(Payload.failed(status));
+        int code = response.statusCode().value();
+        return Mono.just(new Payload(status, null, code == 401 || code == 403));
     }
 
     private Mono<JsonNode> body(ClientResponse response) {

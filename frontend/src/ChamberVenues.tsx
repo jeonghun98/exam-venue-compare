@@ -1,5 +1,5 @@
 import venueData from './chamberVenues.json'
-import { nearestPlaces } from './nearestPlaces'
+import { writtenCandidates } from './nearestPlaces'
 import type { Place } from './transit'
 
 interface Venue {
@@ -18,11 +18,8 @@ const regions = ['특별광역시','경기도','강원특별자치도','충청�
 interface Directory { region: string; subject: 'written' | 'practical' }
 export const initialDirectory: Directory = {region: regions[0], subject: 'written'}
 
-export function nearestWrittenVenues(origin: Place | null, grade: number): Place[] {
-  const located = venues.flatMap(({id, name, address, lat, lng, written}) =>
-    written.includes(grade) && typeof lat === 'number' && typeof lng === 'number'
-      ? [{id, name, address, lat, lng}] : [])
-  return nearestPlaces(origin, located)
+export function nearestWrittenVenues(origin: Place | null, grade: number, limit?: number): Place[] {
+  return writtenCandidates(origin, grade, venues, limit)
 }
 
 export function ChamberVenues({grade, onGrade, origin, nearest, directory, onDirectory}: {
@@ -38,7 +35,7 @@ export function ChamberVenues({grade, onGrade, origin, nearest, directory, onDir
     </select>
     <h3 className="field-label">가까운 필기 시험장 {nearest.length}곳</h3>
     <p className="exam-source">{!origin ? '출발지를 선택하세요.' : nearest.length
-      ? '좌표가 확인된 전국 시험장에서 직선거리로 최대 5곳을 골랐습니다. 기본 추천 기준은 대중교통 최단 시간입니다.'
+      ? '직선거리로 가까운 최대 5곳을 먼저 비교합니다. 결과는 대중교통 소요 시간순으로 표시됩니다.'
       : '비교할 수 있는 시험장 좌표가 없습니다.'}</p>
     <ul className="exam-venues">{nearest.map(place =>
       <li key={place.id}><strong>{place.name}</strong><span>{place.address}</span></li>)}</ul>

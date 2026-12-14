@@ -38,6 +38,7 @@ it('submits the selected places once, sorts raw seconds and keeps the selected r
     body: expect.stringContaining('"id":"yeouido"')}))
   finish(respond([yeouido,hongdae]))
   await screen.findByRole('heading',{name:'비교 결과'})
+  expect(screen.queryByRole('button',{name:/더 비교하기/})).toBeNull()
   const cards = () => screen.getAllByRole('article')
   expect(cards()[0]).toHaveTextContent('홍대입구역')
   await user.click(within(cards()[0]).getByRole('button'))

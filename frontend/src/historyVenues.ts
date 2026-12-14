@@ -7,6 +7,6 @@ export const historyVenueSource = 'https://www.historyexam.go.kr/pageLink.do?are
 export const historyVenues: ExamVenue[] = historyData
 const located = historyVenues.map(locatedVenue).filter((p): p is LocatedVenue => p !== null)
 
-export function nearestHistoryVenues(origin: Place | null) {
-  return nearestPlaces(origin, located)
+export function nearestHistoryVenues(origin: Place | null, limit?: number) {
+  return nearestPlaces(origin, located, limit)
 }

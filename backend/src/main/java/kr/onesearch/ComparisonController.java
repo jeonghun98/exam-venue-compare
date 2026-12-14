@@ -29,7 +29,7 @@ class ComparisonController {
                   Integer transferCount, Integer walkSeconds, List<Leg> legs, List<Route> alternatives) {}
     record Comparison(List<Result> results) {}
 
-    @PostMapping("/api/route-comparisons")
+    @PostMapping(value = "/api/route-comparisons", headers = "!X-OneSearch-Experiment")
     ResponseEntity<Comparison> compare(@RequestBody ComparisonRequest request) {
         request.validate();
         var results = Flux.fromIterable(request.destinations())
@@ -41,7 +41,7 @@ class ComparisonController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(comparison);
     }
 
-    private Result compareOne(Place origin, Place destination) {
+    Result compareOne(Place origin, Place destination) {
         var lookup = client.find(origin, destination);
         if (lookup.status() == Status.OK && !lookup.routes().isEmpty()) {
             var routes = lookup.routes().stream().sorted(Route.FASTEST).toList();

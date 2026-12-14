@@ -6,8 +6,8 @@ import type { Place } from './transit'
 
 const located = venues.map(locatedVenue).filter((p): p is LocatedVenue => p !== null)
 
-export function nearestVenues(origin: Place | null) {
-  return nearestPlaces(origin, located)
+export function nearestVenues(origin: Place | null, limit?: number) {
+  return nearestPlaces(origin, located, limit)
 }
 
 export function EngineerVenues(props: Omit<ComponentProps<typeof ExamVenuePicker>, 'label' | 'venues'>) {

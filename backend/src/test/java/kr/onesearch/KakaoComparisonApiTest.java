@@ -30,6 +30,7 @@ import org.springframework.context.annotation.Primary;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "server.address=127.0.0.1",
         "onesearch.transit.provider=kakao", "onesearch.kakao.comparison-parallelism=1", "onesearch.kakao.timeout=2s", "KAKAO_REST_API_KEY=synthetic-test-token"
 })
 @Import(KakaoComparisonApiTest.StubConfiguration.class)
@@ -104,6 +105,20 @@ class KakaoComparisonApiTest {
             server.stop(0);
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void normalServerRejectsExperimentSetupAndComparisonHeadersWithoutSending() throws Exception {
+        var http = HttpClient.newHttpClient();
+        String base = "http://127.0.0.1:" + port + "/api/";
+        var setup = HttpRequest.newBuilder(URI.create(base + "chamber-experiment")).GET().build();
+        assertThat(http.send(setup, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(404);
+        var body = json.writeValueAsString(new ComparisonRequest(ORIGIN, PLACES));
+        var post = HttpRequest.newBuilder(URI.create(base + "route-comparisons"))
+                .header("X-OneSearch-Experiment", "1").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        assertThat(http.send(post, HttpResponse.BodyHandlers.discarding()).statusCode()).isBetween(400,499);
+        assertThat(stub.seen).isEmpty();
     }
 
     @Test

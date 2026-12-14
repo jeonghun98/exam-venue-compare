@@ -42,8 +42,8 @@ class KakaoTransitConfiguration {
     }
 
     @Bean
-    KakaoTransitRouteClient kakaoClient(WebClient web, ObjectMapper json, KakaoBudget budget,
+    KakaoTransitRouteClient kakaoClient(WebClient web, ObjectMapper json, KakaoBudget budget, java.util.Optional<ExperimentMeter> experiment,
             @Value("${onesearch.kakao.timeout:3s}") Duration timeout) {
-        return new KakaoTransitRouteClient(web, json, timeout, budget);
+        return new KakaoTransitRouteClient(web, json, timeout, budget, experiment.orElse(null));
     }
 }
