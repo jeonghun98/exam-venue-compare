@@ -30,7 +30,7 @@ import org.springframework.context.annotation.Primary;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "server.address=127.0.0.1",
+        "server.address=127.0.0.1", "ONESEARCH_TMAP_COMPARISON_ENABLED=false",
         "onesearch.transit.provider=kakao", "onesearch.kakao.comparison-parallelism=1", "onesearch.kakao.timeout=2s", "KAKAO_REST_API_KEY=synthetic-test-token"
 })
 @Import(KakaoComparisonApiTest.StubConfiguration.class)
@@ -292,5 +292,17 @@ class KakaoComparisonApiTest {
         assertThat(row.durationSeconds()).isEqualTo(900);
         assertThat(row.transferCount()).isEqualTo(1);
         assertThat(row.alternatives()).containsExactly(new Route(900, null, null, List.of()), new Route(901, 0, null, List.of()));
+    }
+
+    @Test
+    void rejectsTimedRequestsWithoutFallingBackToKakao() throws Exception {
+        var input = new ComparisonRequest(ORIGIN, PLACES, "2099-02-01T07:00:00+09:00");
+        var url = URI.create("http://127.0.0.1:" + port + "/api/route-comparisons");
+        var request = HttpRequest.newBuilder(url).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(input))).build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).contains("지원하지 않습니다");
+        assertThat(stub.seen).isEmpty();
     }
 }

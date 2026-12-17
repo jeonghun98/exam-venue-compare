@@ -1,5 +1,8 @@
 package kr.onesearch;
 
+import java.time.DateTimeException;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.stream.Stream;
@@ -11,7 +14,27 @@ record Place(String id, String name, Double lng, Double lat) {
     }
 }
 
-record ComparisonRequest(Place origin, List<Place> destinations) {
+record ComparisonRequest(Place origin, List<Place> destinations, String departureAt) {
+    static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+    ComparisonRequest(Place origin, List<Place> destinations) {
+        this(origin, destinations, null);
+    }
+
+    OffsetDateTime departureInSeoul() {
+        if (departureAt == null) return null;
+        try {
+            var departure = OffsetDateTime.parse(departureAt).atZoneSameInstant(SEOUL).toOffsetDateTime();
+            if (departure.getYear() > 9999 || departure.getSecond() != 0 || departure.getNano() != 0)
+                throw new IllegalArgumentException("출발 시각은 9999년까지 분 단위로 지정해 주세요.");
+            if (!departure.isAfter(OffsetDateTime.now(SEOUL)))
+                throw new IllegalArgumentException("현재보다 늦은 출발 시각을 선택해 주세요.");
+            return departure;
+        } catch (DateTimeException error) {
+            throw new IllegalArgumentException("시험일과 출발 시각, 시간대를 확인해 주세요.");
+        }
+    }
+
     private record Point(double lng, double lat) {}
 
     void validate() {

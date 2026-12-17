@@ -8,7 +8,7 @@ interface TransitRouteClient {
     Lookup find(Place origin, Place destination);
 }
 
-enum Status { OK, NO_ROUTE, UPSTREAM_TIMEOUT, UPSTREAM_ERROR, RATE_LIMITED }
+enum Status { OK, NO_ROUTE, NOT_OPERATING, SERVICE_UNKNOWN, UPSTREAM_TIMEOUT, UPSTREAM_ERROR, RATE_LIMITED }
 enum Mode { WALK, BUS, SUBWAY }
 
 record Leg(Mode mode, String lineName, String from, String to, Integer durationSeconds) {}

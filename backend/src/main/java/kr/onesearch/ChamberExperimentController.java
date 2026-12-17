@@ -12,10 +12,10 @@ import org.springframework.http.HttpStatus;
 @Conditional(LocalExperiment.class)
 final class ChamberExperimentController {
     private final ExperimentMeter meter;
-    private final ComparisonController comparisons;
+    private final RouteComparisonService comparisons;
     private final TransitRouteClient client;
 
-    ChamberExperimentController(ExperimentMeter meter, ComparisonController comparisons, TransitRouteClient client) {
+    ChamberExperimentController(ExperimentMeter meter, RouteComparisonService comparisons, TransitRouteClient client) {
         this.meter = meter;
         this.comparisons = comparisons;
         this.client = client;
@@ -35,6 +35,8 @@ final class ChamberExperimentController {
     synchronized ResponseEntity<ComparisonController.Comparison> measure(@RequestBody ComparisonRequest request) {
         try {
             request.validate();
+            if (request.departureAt() != null)
+                throw new IllegalArgumentException("후보 수 실험은 출발 시각 지정을 지원하지 않습니다.");
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
@@ -47,7 +49,7 @@ final class ChamberExperimentController {
         try {
             for (Place destination : request.destinations()) {
                 if (meter.stopped != null) break;
-                results.add(comparisons.compareOne(request.origin(), destination));
+                results.add(comparisons.compareOne(client, request.origin(), destination, null));
             }
         } finally {
             meter.leave();

@@ -5,6 +5,17 @@ import { destinationMarker } from './destinationMarkers'
 import { Network } from './Network'
 import { rankDestinations, type Filter } from './routeRanking'
 import { Details, RouteAlternatives, RouteMetrics } from './RouteAlternatives'
+import { seoulDate, seoulTime } from './seoulTime'
+
+function Arrival({departure, seconds}: {departure:string; seconds:number | null}) {
+  if (seconds === null) return null
+  const start = Date.parse(departure)
+  // Use the same whole-minute estimate as the duration shown on the card.
+  const end = start + Math.ceil(seconds / 60) * 60000
+  const day = seoulDate(end)
+  const prefix = day === seoulDate(start) ? '' : day === seoulDate(start + 86400000) ? '다음 날 ' : day + ' '
+  return <span className="arrival">계산상 도착 {prefix}{seoulTime(end)}</span>
+}
 
 const filters = [['ALL', '전체'], ['SUBWAY', '지하철'], ['BUS', '버스']] as const
 const criteria = [['duration', '최단 시간'], ['transfers', '최소 환승'], ['walking', '최소 도보']] as const
@@ -28,6 +39,7 @@ function MoreVenues({state, count, onExpand, compared}: Expansion & {compared:nu
 export function Results({ title, results, destinations, origin, expansion }: {
   title: string; results: Result[]; destinations: Place[]; origin: Place; expansion?: Expansion
 }) {
+  const departure = results[0]?.requestedDepartureAt
   const [sort, setSort] = useState<Sort>('duration')
   const [selected, setSelected] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('ALL')
@@ -53,6 +65,11 @@ export function Results({ title, results, destinations, origin, expansion }: {
   return <section className="results panel" aria-label="비교 결과">
     <div className="results-title"><div><span className="eyebrow"><Route size={15}/> 대중교통</span><h2>{title}</h2></div>
       <span className="result-count">{ordered.length} / {results.length}곳 비교 가능</span></div>
+    {departure && <div className="time-basis">
+      <strong>{seoulDate(Date.parse(departure))} {seoulTime(Date.parse(departure))} 출발 기준 (한국 시간)</strong>
+      <p>{results[0].provider === 'MOCK' ? '샘플 경로 · 운행 여부도 가상 정보입니다.' : 'TMAP · 지정 시각에 운행하는 경로만 비교합니다.'}</p>
+      <p>계산상 도착은 출발시각에 예상 이동시간을 더한 값입니다. 배차 대기시간 반영 여부는 확인되지 않았으며 실시간 정보가 아닙니다.</p>
+    </div>}
     <Network origin={origin} destinations={destinations} ranks={ranks}
       selected={selected} onSelect={setSelected}/>
     <p className="summary" ref={summary} tabIndex={-1}>{origin.name} 출발
@@ -85,6 +102,7 @@ export function Results({ title, results, destinations, origin, expansion }: {
             <ChevronDown size={16}/>
             <span className="card-main">
               {place.address && <span>{place.address}</span>}
+              {departure && <span>지정 시각 운행{results[0].provider === 'MOCK' ? ' (샘플)' : ' 확인'} · <Arrival departure={departure} seconds={recommended.durationSeconds}/></span>}
               <RouteMetrics route={recommended}/>
               <span>{lines.join(' → ') || (recommended.legs.length ? '도보' : '이용 노선 정보 없음')}</span>
               <span className="route-count">경로 {routes.length}개 {open ? '접기' : '보기'}</span>
@@ -93,6 +111,7 @@ export function Results({ title, results, destinations, origin, expansion }: {
           {open && <>
             {routes.length > 1 && <RouteAlternatives key={filter + sort} routes={routes} selectedIndex={chosen.routeIndex}
               onSelect={index => setSelections(previous => new Map(previous).set(id, index))}/>}
+            {departure && routes.length > 1 && <p className="chosen-time" aria-live="polite">선택 경로 · {minutes(chosen.durationSeconds)} · <Arrival departure={departure} seconds={chosen.durationSeconds}/></p>}
             <Details origin={origin} route={chosen} place={place}/>
           </>}
         </article>

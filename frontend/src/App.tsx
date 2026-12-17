@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { FlaskConical, Info, LoaderCircle, MapPin, Plus, Search, TrainFront, Waypoints } from 'lucide-react'
+import { DepartureFields, type Departure } from './DepartureFields'
 import { colors } from './destinationMarkers'
 import { Network } from './Network'
 import { Results, type ExpansionState } from './Results'
@@ -14,6 +15,7 @@ const batchSize = 5
 const maxCandidates = batchSize * 2
 
 interface Comparison {
+  departureAt?: string
   destinations: Place[]
   results: Result[]
   expansion: ExpansionState
@@ -24,6 +26,9 @@ export default function App() {
   const [destinations, setDestinations] = useState(() => places.slice(1,4).map((place, key) => ({ key, place: place as Place | null })))
   const nextRow = useRef(destinations.length)
   const [menu, setMenu] = useState<'exam' | 'manual'>('exam')
+  const [departure, setDeparture] = useState<Departure>({enabled:false,date:'',time:''})
+  const flag = import.meta.env.VITE_DEPARTURE_ENABLED
+  const showDeparture = menu === 'exam' && (flag === 'true' || (flag === undefined && import.meta.env.DEV))
   const [exam, setExam] = useState('chamber')
   const [directory, setDirectory] = useState(initialDirectory)
   const mode = menu === 'exam' ? exam : 'manual'
@@ -54,8 +59,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const provider = comparison?.results[0]?.provider
-  const modeLabel = provider === 'KAKAO' ? '카카오맵' : provider === 'MOCK' ? '샘플 모드' : '장소 선택'
-  const notice = provider === 'KAKAO' ? '카카오맵 경로 · 조회 시점의 예상 소요 시간입니다'
+  const modeLabel = provider === 'TMAP' ? 'TMAP' : provider === 'KAKAO' ? '카카오맵' : provider === 'MOCK' ? '샘플 모드' : '장소 선택'
+  const notice = provider === 'TMAP' ? 'TMAP 경로 · 지정 시각 운행 여부와 일반 예상 이동시간을 표시합니다' : provider === 'KAKAO' ? '카카오맵 경로 · 조회 시점의 예상 소요 시간입니다'
     : provider === 'MOCK' ? '샘플 경로 · 실제 교통정보가 아닙니다' : '장소명이나 주소를 입력한 뒤 검색 결과에서 장소를 선택하세요.'
   const output = useRef<HTMLDivElement>(null)
   const generation = useRef(0)
@@ -100,14 +105,26 @@ export default function App() {
       setError(engineerExam || historyExam ? '출발지와 시험장 2~5곳을 선택하고 각 시험장의 위치를 확인해 주세요.' : '출발지와 서로 다른 후보 목적지 2~5곳을 모두 선택해 주세요.')
       return
     }
+    let departureAt
+    if (showDeparture && departure.enabled) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(departure.date) || !/^\d{2}:\d{2}$/.test(departure.time)) {
+        setError('시험일과 출발시간을 정확히 입력해 주세요.')
+        return
+      }
+      departureAt = departure.date + 'T' + departure.time + ':00+09:00'
+      if (!(Date.parse(departureAt) > Date.now())) {
+        setError('현재보다 늦은 출발시간을 선택해 주세요. (한국 시간 기준)')
+        return
+      }
+    }
     reset()
     const request = generation.current
     pending.current = true
     setLoading(true)
     try {
-      const response = await compare(from, to)
+      const response = await compare(from, to, departureAt)
       if (request !== generation.current) return
-      setComparison({destinations:to, results:response, expansion:'ready'})
+      setComparison({departureAt, destinations:to, results:response, expansion:'ready'})
       requestAnimationFrame(() => {
         if (request === generation.current) output.current?.focus()
       })
@@ -127,9 +144,12 @@ export default function App() {
     const request = generation.current
     setComparison({...comparison, expansion:'loading'})
     try {
-      const response = await compare(origin, additional)
+      const response = await compare(origin, additional, comparison.departureAt)
       if (request !== generation.current) return
       const byId = new Map(response.map(row => [row.destinationId, row]))
+      if (comparison.departureAt && response.some(row => row.provider !== comparison.results[0].provider)) {
+        throw new Error('Departure provider changed')
+      }
       if (response.length !== additional.length || additional.some(place => !byId.has(place.id))) {
         throw new Error('Incomplete comparison')
       }
@@ -137,7 +157,7 @@ export default function App() {
       const destinations = [...comparison.destinations, ...additional]
       for (const row of comparison.results) byId.set(row.destinationId, row)
       const results = destinations.flatMap(place => byId.get(place.id) ?? [])
-      setComparison({destinations, results, expansion:'complete'})
+      setComparison({...comparison, destinations, results, expansion:'complete'})
     } catch {
       if (request === generation.current) setComparison({...comparison, expansion:'failed'})
     }
@@ -149,7 +169,7 @@ export default function App() {
         <button type="button" aria-current={menu === 'exam' ? 'page' : undefined} onClick={() => switchMenu('exam')}>시험장 비교</button>
         <button type="button" aria-current={menu === 'manual' ? 'page' : undefined} onClick={() => switchMenu('manual')}>다른 목적지 비교</button>
       </nav>
-      <span className="sample">{provider === 'KAKAO' ? <MapPin size={14}/> : <FlaskConical size={14}/>} {modeLabel}</span>
+      <span className="sample">{provider === 'KAKAO' || provider === 'TMAP' ? <MapPin size={14}/> : <FlaskConical size={14}/>} {modeLabel}</span>
     </div></header>
     <main className="wrap"><div className="intro">
       <div className="intro-symbol"><TrainFront size={19}/><span>대중교통</span></div>
@@ -185,8 +205,9 @@ export default function App() {
             {destinations.length < 5 && <button type="button" className="add" onClick={() => edit([...destinations,{key: nextRow.current++, place: null}])}><Plus size={15}/> 목적지 추가</button>}
           </div>}
         </div>
-        <button className="submit" type="submit">{loading ? <LoaderCircle className="spin" size={18}/> : <Search size={18}/>} {loading ? '비교 중…' : menu === 'exam' ? '시험장 경로 비교하기' : '경로 비교하기'}</button>
       </fieldset>
+      {showDeparture && <DepartureFields value={departure} onChange={value => {reset(); setDeparture(value)}}/>}
+      <button className="submit" type="submit" disabled={loading}>{loading ? <LoaderCircle className="spin" size={18}/> : <Search size={18}/>} {loading ? '비교 중…' : menu === 'exam' ? '시험장 경로 비교하기' : '경로 비교하기'}</button>
       {error && <p className="error" role="alert">{error}</p>}
     </form>
     <div className="output" ref={output} tabIndex={-1}>
