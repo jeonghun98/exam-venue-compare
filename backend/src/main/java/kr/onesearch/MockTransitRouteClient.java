@@ -40,6 +40,16 @@ class MockTransitRouteClient implements TransitRouteClient, PlaceSearch {
         };
     }
 
+    Lookup scheduled(Place origin, Place destination, int seoulHour) {
+        var lookup = find(origin, destination);
+        if (lookup.status() != Status.OK) return lookup;
+        return switch (seoulHour) {
+            case 3 -> Lookup.failed(Status.NOT_OPERATING);
+            case 4 -> Lookup.failed(Status.SERVICE_UNKNOWN);
+            default -> lookup;
+        };
+    }
+
     private Lookup sampleRoutes(Place origin, Place destination) {
         // Synthetic durations depend on both endpoints. They are not timetable data.
         int travel = 600 + (int) (Math.hypot(origin.lng() - destination.lng(),

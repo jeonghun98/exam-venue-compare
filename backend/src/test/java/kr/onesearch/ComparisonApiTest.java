@@ -103,4 +103,50 @@ class ComparisonApiTest {
                 new Route(102, 1, 0, List.of()), new Route(103, 0, 0, List.of()), best);
         assertThat(tied.stream().min(Route.FASTEST)).contains(best);
     }
+
+    @Test
+    void checksAvailabilityAtKoreanTimeAndKeepsPartialFailures() throws Exception {
+        var places = List.of(HONGDAE, new Place("timeout", "지연", 127.1, 37.6));
+        for (String hour : List.of("03", "04", "07")) {
+            String departure = "2099-02-01T" + hour + ":30:00+09:00";
+            var response = post(json.writeValueAsString(new ComparisonRequest(SEOUL, places, departure)));
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+            var results = json.readTree(response.body()).path("results");
+            for (var row : results) {
+                assertThat(row.path("requestedDepartureAt").asString()).isEqualTo(departure);
+                assertThat(row.path("timeBasis").asString()).isEqualTo("SERVICE_CHECKED");
+                assertThat(row.path("provider").asString()).isEqualTo("MOCK");
+            }
+            assertThat(results.get(1).path("status").asString()).isEqualTo("UPSTREAM_TIMEOUT");
+            var first = results.get(0);
+            assertThat(first.path("status").asString()).isEqualTo(switch (hour) {
+                case "03" -> "NOT_OPERATING";
+                case "04" -> "SERVICE_UNKNOWN";
+                default -> "OK";
+            });
+            assertThat(first.path("serviceStatus").asString()).isEqualTo(switch (hour) {
+                case "03" -> "NOT_OPERATING";
+                case "04" -> "UNKNOWN";
+                default -> "OPERATING";
+            });
+            assertThat(first.path("alternatives").size()).isEqualTo(hour.equals("07") ? 1 : 0);
+            assertThat(first.path("durationSeconds").isNull()).isEqualTo(!hour.equals("07"));
+        }
+    }
+
+    @Test
+    void normalizesOtherOffsetsAcrossMidnightAndRejectsInvalidTimes() throws Exception {
+        var places = List.of(HONGDAE, YEOUIDO);
+        var response = post(json.writeValueAsString(new ComparisonRequest(SEOUL, places, "2099-01-01T15:00Z")));
+        var first = json.readTree(response.body()).path("results").get(0);
+        assertThat(first.path("requestedDepartureAt").asString()).isEqualTo("2099-01-02T00:00:00+09:00");
+        for (String invalid : List.of("", "2099-02-29T09:00Z", "2099-02-01T24:10Z",
+                "2099-02-01T13:00", "2099-02-01T13:00:01+09:00", "1999-01-01T00:00+09:00",
+                "9999-12-31T23:59Z")) {
+            var error = post(json.writeValueAsString(new ComparisonRequest(SEOUL, places, invalid)));
+            assertThat(error.statusCode()).as(invalid).isEqualTo(400);
+            assertThat(json.readTree(error.body()).path("message").asString()).isNotBlank();
+        }
+    }
 }

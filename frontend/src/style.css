@@ -206,3 +206,17 @@ option { background: #22252e; color: white; }
 .chamber-directory { margin: 14px 0; }
 .chamber-directory summary { cursor: pointer; padding: 10px 0; }
 .chamber-directory .exam-venues { max-height: 18rem; overflow-y: auto; }
+
+.departure { margin-top: 20px; }
+.departure-options { display: flex; background: #13161e; padding: 4px; border-radius: 10px; }
+.departure-options button { flex: 1; min-height: 44px; background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 7px; font-size: .85rem; padding: 4px; word-break: keep-all; }
+.departure-options button[aria-pressed=true] { background: #293249; color: #d7e0ff; border-color: #485479; font-weight: 650; }
+.departure-inputs { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.departure-inputs label { min-width: 0; flex: 1 1 130px; font-size: .86rem; font-weight: 600; }
+.departure-inputs label:first-child { flex-basis: 166px; }
+.departure-inputs input { display: block; min-width: 0; width: 100%; min-height: 46px; margin-top: 7px; padding: 6px 8px; font-size: 16px; font-weight: 400; color: inherit; background: #22252e; border: 1px solid var(--edge); border-radius: 8px; }
+.departure p, .time-basis p { color: #b3b8c8; font-size: .82rem; line-height: 1.55; margin-top: 6px; word-break: keep-all; }
+.time-basis, .chosen-time { background: #222939; padding: 12px 14px; border-radius: 8px; color: #d7e0ff; font-size: .9rem; line-height: 1.5; margin-top: 14px; }
+.chosen-time { margin: 10px; }
+.card-main .arrival, .arrival { color: #9fe2d0; font-weight: 600; }
+.submit:disabled { opacity: .7; cursor: wait; }
